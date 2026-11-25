@@ -1,0 +1,43 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "ESP32: 串口监视器 (pio device monitor)",
+            "type": "shell",
+            "command": "chcp 65001 > $null; $env:PYTHONUTF8='1'; & \"$env:USERPROFILE\\.platformio\\penv\\Scripts\\pio.exe\" device monitor",
+            "presentation": {
+                "echo": false,
+                "reveal": "always",
+                "focus": true,
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "ESP32: 编译固件 (pio run)",
+            "type": "shell",
+            "command": "chcp 65001 > $null; & \"$env:USERPROFILE\\.platformio\\penv\\Scripts\\pio.exe\" run",
+            "group": "build",
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "ESP32: 编译并烧录 (pio run -t upload)",
+            "type": "shell",
+            "command": "chcp 65001 > $null; & \"$env:USERPROFILE\\.platformio\\penv\\Scripts\\pio.exe\" run -t upload",
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            },
+            "problemMatcher": []
+        }
+    ]
+}
