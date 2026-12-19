@@ -1,43 +1,53 @@
 /**
- * 第 3 课：非阻塞编程与 RGB 彩虹呼吸灯（YD-ESP32-S3）
+ * 第 4 课：掉电记忆（NVS 键值对 + 16MB Flash LittleFS 文件系统）
  *
  * 目标：
- *   1. 全程在 loop() 中不使用 delay()，用 millis() 同时调度 3 个独立节奏的任务：
- *      - 任务 A（每 20ms / 50fps）：平滑更新 RGB 彩虹呼吸动画
- *      - 任务 B（每 1000ms / 1Hz）：定时打印运行心跳与芯片片内温度
- *      - 任务 C（实时响应 < 50ms）：按 BOOT 键瞬间暂停/恢复动画，或用串口发 p / fast / slow 控制
- *   2. 掌握 HSV 色彩空间转 RGB（60° 六区间彩虹色轮）
+ *   1. 使用 Preferences (NVS) 记录「累计开机次数」，每次重启自动 +1
+ *   2. 将当前 RGB 颜色和亮度保存到 NVS，拔线断电再插回自动恢复上次灯光
+ *   3. 挂载 LittleFS 文件系统，每次开机向 /log.txt 追加一条启动日志，支持串口命令读取与清空
+ *   4. 养成保护 Flash 寿命的好习惯：只在配置真正变化时写入，绝不在 loop() 里高频反复写！
  */
 #include <Arduino.h>
-#include <math.h>
+#include <Preferences.h>
+#include <LittleFS.h>
 
 // ===== 硬件引脚定义（YD-ESP32-S3）=====
 constexpr uint8_t BOOT_BTN_PIN = 0;   // 板载 BOOT/USR 按键
 constexpr uint8_t RGB_LED_PIN  = 48;  // 板载 WS2812 RGB 彩灯
+constexpr unsigned long DEBOUNCE_MS = 30;
 
-// ===== 非阻塞任务周期（毫秒）=====
-constexpr unsigned long ANIM_INTERVAL_MS      = 20;    // 动画帧间隔：20ms = 50fps 丝滑刷新
-constexpr unsigned long HEARTBEAT_INTERVAL_MS = 1000;  // 心跳日志间隔：1000ms = 每秒 1 次
-constexpr unsigned long DEBOUNCE_MS           = 30;    // 按键消抖时间
+// ===== NVS 与文件系统常量 =====
+const char *NVS_NAMESPACE = "led_cfg";
+const char *LOG_FILE_PATH = "/log.txt";
 
-// ===== 动画状态变量 =====
-bool isPaused = false;                // 是否暂停动画
-float hue = 0.0f;                     // 当前彩虹色相角度 (0.0 ~ 360.0)
-float hueStep = 1.5f;                 // 每帧色相增加步长（可由串口 fast/slow 调整）
-float breathPhase = 0.0f;             // 呼吸亮度正弦波相位 (弧度)
+// ===== 当前灯光与开机状态 =====
+Preferences prefs;
+uint32_t bootCount = 0;
+uint8_t curR = 255, curG = 100, curB = 0;  // 默认暖橙色
+uint8_t curBri = 40;                       // 默认亮度 (0 ~ 255，柔和不刺眼)
+bool fsReady = false;
 
-// ===== 非阻塞定时器时间戳 =====
-unsigned long lastAnimTime      = 0;
-unsigned long lastHeartbeatTime = 0;
+// 预设色表（按 BOOT 键循环切换并自动保存）
+struct ColorPreset {
+    const char *name;
+    uint8_t r, g, b;
+};
+constexpr ColorPreset PRESETS[] = {
+    {"红色", 255, 0,   0},
+    {"绿色", 0,   255, 0},
+    {"蓝色", 0,   0,   255},
+    {"紫色", 180, 0,   255},
+    {"青色", 0,   255, 220},
+    {"暖白", 255, 200, 120},
+};
+constexpr size_t PRESET_COUNT = sizeof(PRESETS) / sizeof(PRESETS[0]);
+size_t presetIndex = 0;
 
-// ===== 按键消抖状态（复用第 1 课原理，已封装为辅助函数）=====
+// ===== 按键消抖状态 =====
 int lastRawBtnState = HIGH;
 int stableBtnState  = HIGH;
 unsigned long lastDebounceTime = 0;
 
-/**
- * 非阻塞检测 BOOT 键是否刚刚被按下（按下瞬间返回 true，其余时间返回 false）
- */
 bool checkButtonPressed(unsigned long now) {
     int raw = digitalRead(BOOT_BTN_PIN);
     if (raw != lastRawBtnState) {
@@ -46,77 +56,157 @@ bool checkButtonPressed(unsigned long now) {
     }
     if ((now - lastDebounceTime >= DEBOUNCE_MS) && raw != stableBtnState) {
         stableBtnState = raw;
-        if (stableBtnState == LOW) {
-            return true;  // 确认稳定按下，立刻触发一次
-        }
+        if (stableBtnState == LOW) return true;
     }
     return false;
 }
 
 /**
- * 将 HSV 色相 (0~360°) 与亮度 v (0~255，饱和度固定 100%) 转换为 RGB
- *
- * 彩虹色轮分成 6 个 60° 区间：
- *   0°~60°   (红 -> 黄): R = v,     G = rising,  B = 0
- *   60°~120° (黄 -> 绿): R = fall,  G = v,       B = 0
- *   120°~180°(绿 -> 青): R = 0,     G = v,       B = rising
- *   180°~240°(青 -> 蓝): R = 0,     G = fall,    B = v
- *   240°~300°(蓝 -> 紫): R = rising,G = 0,       B = v
- *   300°~360°(紫 -> 红): R = v,     G = 0,       B = fall
+ * 按当前亮度缩放并刷新板载 RGB 灯
  */
-void hsvToRgb(float h, uint8_t v, uint8_t &r, uint8_t &g, uint8_t &b) {
-    // 把 h 规范到 [0, 360) 范围内
-    while (h >= 360.0f) h -= 360.0f;
-    while (h < 0.0f)    h += 360.0f;
+void applyRgbLed() {
+    uint8_t r = static_cast<uint8_t>((curR * curBri) / 255);
+    uint8_t g = static_cast<uint8_t>((curG * curBri) / 255);
+    uint8_t b = static_cast<uint8_t>((curB * curBri) / 255);
+    neopixelWrite(RGB_LED_PIN, r, g, b);
+}
 
-    int sector = static_cast<int>(h / 60.0f);        // 所在区间：0 ~ 5
-    float frac = (h / 60.0f) - sector;               // 区间内进度：0.0 ~ 1.0
-    uint8_t rising  = static_cast<uint8_t>(v * frac);           // 渐亮分量 (0 -> v)
-    uint8_t falling = static_cast<uint8_t>(v * (1.0f - frac));  // 渐暗分量 (v -> 0)
+/**
+ * 开机时从 NVS 读取开机次数（+1 后写回）以及上次保存的 RGB 颜色和亮度
+ */
+void loadAndIncrementNvs() {
+    prefs.begin(NVS_NAMESPACE, false);
 
-    switch (sector) {
-        case 0: {
-            r = v;
-            g = rising;
-            b = 0;
-            break;
+    bootCount = prefs.getUInt("boot_cnt", 0) + 1;
+    prefs.putUInt("boot_cnt", bootCount);
+
+    curR = prefs.getUChar("r", 255);
+    curG = prefs.getUChar("g", 100);
+    curB = prefs.getUChar("b", 0);
+    curBri = prefs.getUChar("bri", 40);
+
+    prefs.end();
+}
+
+/**
+ * 将当前颜色和亮度持久化保存到 NVS（仅在修改时调用，保护 Flash 寿命）
+ */
+void saveColorToNvs() {
+    prefs.begin(NVS_NAMESPACE, false);
+
+    prefs.putUChar("r", curR);
+    prefs.putUChar("g", curG);
+    prefs.putUChar("b", curB);
+    prefs.putUChar("bri", curBri);
+
+    prefs.end();
+}
+
+/**
+ * 向 LittleFS 的 /log.txt 追加一条启动记录
+ */
+void appendBootLog() {
+    if (!fsReady) return;
+    File file = LittleFS.open(LOG_FILE_PATH, FILE_APPEND);
+    if (!file) {
+        Serial.println("[FS] 无法打开日志文件进行写入！");
+        return;
+    }
+    file.printf("[Boot #%lu] RGB=(%u, %u, %u) Bri=%u\n",
+                bootCount, curR, curG, curB, curBri);
+    file.close();
+}
+
+/**
+ * 读取并打印 LittleFS 中的 /log.txt 全部内容
+ */
+void printLogFile() {
+    if (!fsReady) {
+        Serial.println("[FS] 文件系统未就绪");
+        return;
+    }
+    if (!LittleFS.exists(LOG_FILE_PATH)) {
+        Serial.println("[FS] 日志文件为空（尚未创建）");
+        return;
+    }
+    File file = LittleFS.open(LOG_FILE_PATH, FILE_READ);
+    if (!file) {
+        Serial.println("[FS] 无法打开日志文件读取！");
+        return;
+    }
+    Serial.println("---------- /log.txt 内容 ----------");
+    while (file.available()) {
+        Serial.write(file.read());
+    }
+    Serial.println("-----------------------------------");
+    file.close();
+}
+
+void printHelp() {
+    Serial.println("\n可用串口指令：");
+    Serial.println("  • help              : 显示本帮助");
+    Serial.println("  • rgb <r> <g> <b>   : 设置颜色并保存到 NVS（0~255），如 rgb 0 255 128");
+    Serial.println("  • bri <0-255>       : 设置亮度并保存到 NVS，如 bri 60");
+    Serial.println("  • log               : 读取 LittleFS 中的 /log.txt 启动日志");
+    Serial.println("  • clearlog          : 清空 /log.txt 日志文件");
+    Serial.println("  • reset             : 清空 NVS 配置（开机计数与颜色恢复默认）");
+    Serial.println("  • 按板载 BOOT 键     : 切换预设颜色并自动保存到 NVS\n");
+}
+
+void handleSerialCommand(String cmd) {
+    cmd.trim();
+    if (cmd.length() == 0) return;
+
+    String lower = cmd;
+    lower.toLowerCase();
+
+    if (lower == "help") {
+        printHelp();
+    } else if (lower == "log") {
+        printLogFile();
+    } else if (lower == "clearlog") {
+        if (fsReady && LittleFS.remove(LOG_FILE_PATH)) {
+            Serial.println("[FS] 已删除 /log.txt");
+        } else {
+            Serial.println("[FS] 日志不存在或删除失败");
         }
-        case 1: {
-            r = falling;
-            g = v;
-            b = 0;
-            break;
+    } else if (lower == "reset") {
+        prefs.begin(NVS_NAMESPACE, false);
+        prefs.clear();
+        prefs.end();
+        bootCount = 0;
+        curR = 255; curG = 100; curB = 0; curBri = 40;
+        applyRgbLed();
+        Serial.println("[NVS] 已清空所有保存的配置，按 RST 重启后开机计数将从 1 重新开始");
+    } else if (lower.startsWith("rgb ")) {
+        int r, g, b;
+        if (sscanf(cmd.c_str() + 4, "%d %d %d", &r, &g, &b) == 3 &&
+            r >= 0 && r <= 255 && g >= 0 && g <= 255 && b >= 0 && b <= 255) {
+            curR = r; curG = g; curB = b;
+            applyRgbLed();
+            saveColorToNvs();
+            Serial.printf("[NVS] 已保存颜色 RGB=(%u, %u, %u)，亮度=%u\n", curR, curG, curB, curBri);
+        } else {
+            Serial.println("[错误] 用法: rgb <r> <g> <b>（范围 0~255）");
         }
-        case 2: {
-            r = 0;
-            g = v;
-            b = rising;
-            break;
+    } else if (lower.startsWith("bri ")) {
+        int bri;
+        if (sscanf(cmd.c_str() + 4, "%d", &bri) == 1 && bri >= 0 && bri <= 255) {
+            curBri = bri;
+            applyRgbLed();
+            saveColorToNvs();
+            Serial.printf("[NVS] 已保存亮度 Bri=%u\n", curBri);
+        } else {
+            Serial.println("[错误] 用法: bri <0-255>");
         }
-        case 3: {
-            r = 0;
-            g = falling;
-            b = v;
-            break;
-        }
-        case 4: {
-            r = rising;
-            g = 0;
-            b = v;
-            break;
-        }
-        default: {
-            r = v;
-            g = 0;
-            b = falling;
-            break;
-        }
+    } else {
+        Serial.printf("[提示] 未知指令 \"%s\"，输入 help 查看帮助\n", cmd.c_str());
     }
 }
 
 void setup() {
     Serial.begin(115200);
-    Serial.setTimeout(20);  // 串口超时设短一点，绝不拖慢 50fps 动画
+    Serial.setTimeout(20);
 
     unsigned long start = millis();
     while (!Serial && (millis() - start < 3000)) {
@@ -125,66 +215,48 @@ void setup() {
 
     pinMode(BOOT_BTN_PIN, INPUT_PULLUP);
 
-    Serial.println("\n=============================================");
-    Serial.println("  第 3 课：非阻塞编程与 RGB 彩虹呼吸灯 启动");
-    Serial.println("=============================================");
-    Serial.println("操作说明：");
-    Serial.println("  • 按板载 BOOT 键：瞬间暂停 / 恢复彩虹呼吸灯");
-    Serial.println("  • 串口输入 p    ：暂停 / 恢复");
-    Serial.println("  • 串口输入 fast ：加速彩虹变色");
-    Serial.println("  • 串口输入 slow ：放慢彩虹变色");
+    // 1. 从 NVS 恢复配置并让开机次数 +1
+    loadAndIncrementNvs();
+    applyRgbLed();
+
+    // 2. 挂载 LittleFS（首次运行若未格式化会自动格式化）
+    fsReady = LittleFS.begin(true);
+    if (fsReady) {
+        appendBootLog();
+    }
+
+    Serial.println("\n===================================================");
+    Serial.println("  第 4 课：掉电记忆（NVS + LittleFS 文件系统）启动");
+    Serial.println("===================================================");
+    Serial.printf("  • 累计开机次数 : 第 %lu 次\n", bootCount);
+    Serial.printf("  • 已恢复灯光   : RGB=(%u, %u, %u), 亮度=%u\n", curR, curG, curB, curBri);
+    if (fsReady) {
+        Serial.printf("  • LittleFS 状态: 已挂载 (已用 %u / 总计 %u 字节)\n",
+                      LittleFS.usedBytes(), LittleFS.totalBytes());
+    } else {
+        Serial.println("  • LittleFS 状态: 挂载失败！");
+    }
+    printHelp();
 }
 
 void loop() {
     unsigned long now = millis();
 
-    // ===== 非阻塞任务 A：每 20ms (50fps) 更新彩虹呼吸灯 =====
-    if (now - lastAnimTime >= ANIM_INTERVAL_MS) {
-        lastAnimTime = now;
-        if (!isPaused) {
-            hue += hueStep;
-            if (hue >= 360.0f) hue -= 360.0f;
-
-            breathPhase += 0.05f;
-            if (breathPhase >= 2.0f * M_PI) breathPhase -= 2.0f * M_PI;
-
-            uint8_t brightness = static_cast<uint8_t>(16.0f + 12.0f * sinf(breathPhase));
-            uint8_t r = 0, g = 0, b = 0;
-            hsvToRgb(hue, brightness, r, g, b);
-            neopixelWrite(RGB_LED_PIN, r, g, b);
-        }
-    }
-
-    // ===== 非阻塞任务 B：每 1000ms (1Hz) 打印运行心跳与芯片温度 =====
-    if (now - lastHeartbeatTime >= HEARTBEAT_INTERVAL_MS) {
-        lastHeartbeatTime = now;
-        float tempC = temperatureRead();
-        Serial.printf("[心跳] 运行: %lu s | 状态: %s | 色相: %.1f° | 步长: %.1f | 芯片温度: %.1f°C\n",
-                      now / 1000, isPaused ? "暂停" : "运行中", hue, hueStep, tempC);
-    }
-
-    // ===== 非阻塞任务 C：按键瞬间暂停/恢复 + 串口实时指令控制 =====
+    // 按 BOOT 键切换预设颜色并保存到 NVS
     if (checkButtonPressed(now)) {
-        isPaused = !isPaused;
-        Serial.printf("[按键] 动画已%s (当前色相: %.1f°)\n",
-                      isPaused ? "暂停" : "恢复", hue);
+        const ColorPreset &p = PRESETS[presetIndex];
+        curR = p.r; curG = p.g; curB = p.b;
+        presetIndex = (presetIndex + 1) % PRESET_COUNT;
+
+        applyRgbLed();
+        saveColorToNvs();
+        Serial.printf("[按键] 切换为 %s RGB=(%u, %u, %u) 并已存入 NVS\n",
+                      p.name, curR, curG, curB);
     }
 
+    // 处理串口指令
     if (Serial.available() > 0) {
         String cmd = Serial.readStringUntil('\n');
-        cmd.trim();
-        cmd.toLowerCase();
-        if (cmd == "p") {
-            isPaused = !isPaused;
-            Serial.printf("[串口] 动画已%s\n", isPaused ? "暂停" : "恢复");
-        } else if (cmd == "fast") {
-            hueStep = 5.0f;
-            Serial.println("[串口] 已切换为快速彩虹 (hueStep = 5.0)");
-        } else if (cmd == "slow") {
-            hueStep = 0.8f;
-            Serial.println("[串口] 已切换为慢速彩虹 (hueStep = 0.8)");
-        } else if (cmd.length() > 0) {
-            Serial.printf("[提示] 未知指令 \"%s\"，支持: p / fast / slow\n", cmd.c_str());
-        }
+        handleSerialCommand(cmd);
     }
 }

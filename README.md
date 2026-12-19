@@ -6,7 +6,7 @@
 
 - `LEARNING_TASKS.md`：**ESP32-S3-N16R8 零基础任务制学习课程与进度表**（推荐从这里开始打卡学习）
 - `platformio.ini`：工程配置（板型、16MB Flash、8MB OPI PSRAM、串口参数）
-- `src/main.cpp`：当前运行代码（第 0 课入门测试程序：串口打印硬件信息 + 板载 RGB 灯循环闪烁）
+- `src/main.cpp`：当前运行代码（第 4 课：NVS + LittleFS 掉电记忆）
 
 ## 常用命令
 
@@ -35,3 +35,7 @@ pio device list
    - 标有 **USB / OTG** 的口直连 ESP32-S3 芯片原生 USB（GPIO19/20），免驱，支持 USB 设备模拟。
 3. **手动进入下载模式**（如遇到烧录连不上时）：
    - 按住板子上的 `BOOT`（GPIO0）键不放 → 短按一下 `RST`（EN）键 → 松开 `BOOT` 键，再重新烧录。
+
+## 第 4 课测试交付
+
+[测试交接说明](TEST_HANDOFF.md)汇总本轮验收结果、报告、完整串口日志与验证边界，供 Antigravity 或其他开发者接续查看。
