@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ESP32-S3 无线后台管理系统 — 工程架构图</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --panel: #111827;
+    --card: #1e293b;
+    --border: #334155;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --cyan: #38bdf8;
+    --green: #22c55e;
+    --amber: #f59e0b;
+    --purple: #a78bfa;
+    --rose: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    padding: 16px 24px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .title-wrap h1 {
+    font-size: 1.2rem;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .pill {
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.15);
+    color: var(--cyan);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+  }
+  .subtitle { font-size: 0.84rem; color: var(--muted); margin-top: 4px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; }
+  .filter-btn {
+    background: var(--card);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    padding: 7px 13px;
+    border-radius: 8px;
+    font-size: 0.82rem;
+    cursor: pointer;
+    transition: all 0.18s;
+  }
+  .filter-btn:hover { color: var(--text); border-color: var(--cyan); }
+  .filter-btn.active {
+    background: var(--cyan);
+    color: #0b1120;
+    border-color: var(--cyan);
+    font-weight: 600;
+  }
+
+  .workspace {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 340px;
+    gap: 16px;
+    padding: 18px 24px 28px;
+    max-width: 1520px;
+    width: 100%;
+    margin: 0 auto;
+  }
+  @media (max-width: 1080px) {
+    .workspace { grid-template-columns: 1fr; }
+  }
+
+  .canvas-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px;
+    overflow: auto;
+    position: relative;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    padding: 6px 8px 12px;
+    font-size: 0.78rem;
+    color: var(--muted);
+    border-bottom: 1px solid rgba(51, 65, 85, 0.6);
+    margin-bottom: 10px;
+  }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+
+  svg {
+    width: 100%;
+    min-width: 880px;
+    height: auto;
+    display: block;
+    user-select: none;
+  }
+
+  .layer-bg {
+    fill: rgba(30, 41, 59, 0.35);
+    stroke: #263449;
+    stroke-width: 1;
+    rx: 12;
+  }
+  .layer-label {
+    fill: #64748b;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+  }
+
+  .node { cursor: pointer; transition: opacity 0.2s, filter 0.2s; }
+  .node rect {
+    rx: 10;
+    stroke-width: 1.6;
+    transition: stroke-width 0.15s, filter 0.15s;
+  }
+  .node:hover rect { stroke-width: 2.4; filter: drop-shadow(0 0 10px rgba(56, 189, 248, 0.28)); }
+  .node.selected rect { stroke-width: 2.8; filter: drop-shadow(0 0 14px rgba(56, 189, 248, 0.55)); }
+  .node.dimmed { opacity: 0.22; }
+  .node-title { fill: #f8fafc; font-size: 13px; font-weight: 700; }
+  .node-sub { fill: #94a3b8; font-size: 10.5px; }
+  .node-tag { font-size: 9.5px; font-weight: 600; }
+
+  .edge {
+    fill: none;
+    stroke-width: 1.8;
+    transition: opacity 0.2s, stroke-width 0.2s;
+  }
+  .edge.animated {
+    stroke-dasharray: 6 5;
+    animation: flow 1.6s linear infinite;
+  }
+  .edge.dimmed { opacity: 0.12; }
+  .edge-label {
+    fill: #94a3b8;
+    font-size: 10px;
+    transition: opacity 0.2s;
+  }
+  .edge-label.dimmed { opacity: 0.15; }
+  @keyframes flow {
+    from { stroke-dashoffset: 22; }
+    to { stroke-dashoffset: 0; }
+  }
+
+  .inspector {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    height: fit-content;
+    position: sticky;
+    top: 18px;
+  }
+  .inspector h2 {
+    font-size: 1.02rem;
+    color: var(--cyan);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .ins-badge {
+    font-size: 0.72rem;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--card);
+    color: var(--muted);
+    border: 1px solid var(--border);
+  }
+  .ins-desc { font-size: 0.86rem; color: var(--text); line-height: 1.6; }
+  .ins-block {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+  }
+  .ins-block h4 {
+    font-size: 0.76rem;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 8px;
+  }
+  .ins-list { list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 0.82rem; }
+  .ins-list li { display: flex; gap: 6px; align-items: flex-start; }
+  .ins-list code {
+    background: #0b1120;
+    color: var(--cyan);
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 0.78rem;
+  }
+  .tree {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 0.78rem;
+    color: #cbd5e1;
+    line-height: 1.55;
+    white-space: pre;
+    overflow-x: auto;
+  }
+  .hint { font-size: 0.78rem; color: var(--muted); text-align: center; padding-top: 4px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="title-wrap">
+    <h1>
+      ESP32-S3 无线后台管理系统 · 工程架构图
+      <span class="pill">branch: feat/web-admin · v1.1.0</span>
+    </h1>
+    <div class="subtitle">硬件平台：YD-ESP32-S3 (N16R8) · 16MB QIO Flash / 8MB OPI PSRAM · PlatformIO + Arduino</div>
+  </div>
+  <div class="filters">
+    <button class="filter-btn active" data-flow="all">全部架构</button>
+    <button class="filter-btn" data-flow="console">无线串口流</button>
+    <button class="filter-btn" data-flow="ota">OTA 升级流</button>
+    <button class="filter-btn" data-flow="wifi">Wi-Fi 配网流</button>
+    <button class="filter-btn" data-flow="hw">硬件与存储</button>
+  </div>
+</header>
+
+<div class="workspace">
+  <div class="canvas-card">
+    <div class="legend">
+      <span><i class="swatch" style="background:#38bdf8"></i>客户端 / HTTP 交互</span>
+      <span><i class="swatch" style="background:#22c55e"></i>Wi-Fi / mDNS 网络层</span>
+      <span><i class="swatch" style="background:#a78bfa"></i>固件核心模块 (src/)</span>
+      <span><i class="swatch" style="background:#f59e0b"></i>Flash / NVS / OTA 存储</span>
+      <span><i class="swatch" style="background:#fb7185"></i>物理外设与硬件</span>
+      <span style="margin-left:auto">点击任意模块查看详细文件与接口</span>
+    </div>
+
+    <svg viewBox="0 0 1000 720" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <marker id="arr-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0 1 L10 5 L0 9 z" fill="#38bdf8"/>
+        </marker>
+        <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0 1 L10 5 L0 9 z" fill="#22c55e"/>
+        </marker>
+        <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0 1 L10 5 L0 9 z" fill="#a78bfa"/>
+        </marker>
+        <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0 1 L10 5 L0 9 z" fill="#f59e0b"/>
+        </marker>
+        <marker id="arr-rose" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0 1 L10 5 L0 9 z" fill="#fb7185"/>
+        </marker>
+      </defs>
+
+      <!-- 层级泳道背景 -->
+      <rect class="layer-bg" x="16" y="14" width="968" height="118"/>
+      <text class="layer-label" x="30" y="34">LAYER 1 · 用户终端与接入方式 (CLIENT &amp; ENTRY)</text>
+
+      <rect class="layer-bg" x="16" y="148" width="968" height="122"/>
+      <text class="layer-label" x="30" y="168">LAYER 2 · 网络与协议层 (WIFI AP+STA · MDNS · HTTP :80)</text>
+
+      <rect class="layer-bg" x="16" y="286" width="968" height="224"/>
+      <text class="layer-label" x="30" y="306">LAYER 3 · 固件核心业务层 (ESP32-S3 FIRMWARE · src/)</text>
+
+      <rect class="layer-bg" x="16" y="526" width="968" height="178"/>
+      <text class="layer-label" x="30" y="546">LAYER 4 · 存储分区与硬件外设层 (YD-ESP32-S3 N16R8)</text>
+
+      <!-- ==================== 连接线 (EDGES) ==================== -->
+      <!-- 浏览器 -> WiFi AP / STA -->
+      <path class="edge animated" data-flows="all,console,ota,wifi" stroke="#38bdf8" marker-end="url(#arr-cyan)" d="M 210 116 L 210 182"/>
+      <text class="edge-label" data-flows="all,console,ota,wifi" x="218" y="152">HTTP / 局域网访问</text>
+
+      <!-- 浏览器 -> mDNS -->
+      <path class="edge animated" data-flows="all,wifi" stroke="#22c55e" marker-end="url(#arr-green)" d="M 330 96 C 460 96, 520 130, 560 182"/>
+      <text class="edge-label" data-flows="all,wifi" x="455" y="128">esp32.local 解析</text>
+
+      <!-- PIO 编译产物 -> 浏览器 OTA -->
+      <path class="edge animated" data-flows="all,ota" stroke="#f59e0b" marker-end="url(#arr-amber)" d="M 555 82 L 385 82"/>
+      <text class="edge-label" data-flows="all,ota" x="422" y="74">上传 firmware.bin</text>
+
+      <!-- USB PC -> USB-CDC -->
+      <path class="edge animated" data-flows="all,console,hw" stroke="#fb7185" marker-end="url(#arr-rose)" d="M 855 116 L 855 566"/>
+      <text class="edge-label" data-flows="all,console,hw" x="863" y="275">COM8 115200</text>
+
+      <!-- WiFi AP+STA -> WebServer -->
+      <path class="edge animated" data-flows="all,console,ota,wifi" stroke="#22c55e" marker-end="url(#arr-green)" d="M 340 220 L 420 220"/>
+
+      <!-- mDNS -> WebServer -->
+      <path class="edge" data-flows="all,wifi" stroke="#22c55e" marker-end="url(#arr-green)" d="M 650 220 L 580 220"/>
+
+      <!-- WebServer -> WebUI -->
+      <path class="edge" data-flows="all,console,ota,wifi" stroke="#a78bfa" marker-end="url(#arr-purple)" d="M 450 256 L 175 322"/>
+      <text class="edge-label" data-flows="all,console,ota,wifi" x="242" y="284">GET /admin</text>
+
+      <!-- WebServer -> WebConsole -->
+      <path class="edge animated" data-flows="all,console" stroke="#38bdf8" marker-end="url(#arr-cyan)" d="M 480 256 L 405 322"/>
+      <text class="edge-label" data-flows="all,console" x="380" y="284">/api/logs &amp; /send</text>
+
+      <!-- WebServer -> OTA Handler -->
+      <path class="edge animated" data-flows="all,ota" stroke="#f59e0b" marker-end="url(#arr-amber)" d="M 520 256 L 635 322"/>
+      <text class="edge-label" data-flows="all,ota" x="582" y="284">POST /api/ota</text>
+
+      <!-- WebServer -> WifiMgr -->
+      <path class="edge animated" data-flows="all,wifi" stroke="#22c55e" marker-end="url(#arr-green)" d="M 555 256 L 760 322"/>
+      <text class="edge-label" data-flows="all,wifi" x="678" y="284">/api/wifi/*</text>
+
+      <!-- WebConsole <-> Command Engine -->
+      <path class="edge animated" data-flows="all,console" stroke="#a78bfa" marker-end="url(#arr-purple)" marker-start="url(#arr-purple)" d="M 405 400 L 405 432"/>
+
+      <!-- Command Engine -> USB-CDC -->
+      <path class="edge animated" data-flows="all,console,hw" stroke="#fb7185" marker-end="url(#arr-rose)" marker-start="url(#arr-rose)" d="M 510 468 C 700 468, 790 500, 815 566"/>
+      <text class="edge-label" data-flows="all,console,hw" x="665" y="495">双向镜像 Serial</text>
+
+      <!-- Command Engine -> RGB LED -->
+      <path class="edge animated" data-flows="all,console,hw" stroke="#fb7185" marker-end="url(#arr-rose)" d="M 330 494 L 155 566"/>
+      <text class="edge-label" data-flows="all,console,hw" x="188" y="520">rgb / bri / off</text>
+
+      <!-- BOOT Button -> Command / WifiMgr -->
+      <path class="edge" data-flows="all,wifi,hw" stroke="#fb7185" marker-end="url(#arr-rose)" d="M 350 566 L 380 494"/>
+      <text class="edge-label" data-flows="all,wifi,hw" x="292" y="522">短按/长按5s</text>
+
+      <!-- OTA Handler -> Flash OTA Slots -->
+      <path class="edge animated" data-flows="all,ota,hw" stroke="#f59e0b" marker-end="url(#arr-amber)" d="M 635 400 L 535 566"/>
+      <text class="edge-label" data-flows="all,ota,hw" x="556" y="520">Update.write()</text>
+
+      <!-- WifiMgr -> NVS -->
+      <path class="edge animated" data-flows="all,wifi,hw" stroke="#f59e0b" marker-end="url(#arr-amber)" d="M 760 400 L 700 566"/>
+      <text class="edge-label" data-flows="all,wifi,hw" x="720" y="520">Preferences</text>
+
+      <!-- ==================== 节点 (NODES) ==================== -->
+
+      <!-- LAYER 1 -->
+      <g class="node" data-id="browser" data-flows="all,console,ota,wifi">
+        <rect x="65" y="46" width="320" height="70" fill="#172554" stroke="#38bdf8"/>
+        <text class="node-title" x="85" y="72">手机 / 电脑浏览器 (Admin SPA)</text>
+        <text class="node-sub" x="85" y="92">http://192.168.4.1/admin · http://esp32.local/admin</text>
+        <text class="node-tag" fill="#38bdf8" x="85" y="108">系统总览 · 无线串口 · OTA 升级 · Wi-Fi 配网</text>
+      </g>
+
+      <g class="node" data-id="pio" data-flows="all,ota">
+        <rect x="555" y="46" width="210" height="70" fill="#27201a" stroke="#f59e0b"/>
+        <text class="node-title" x="572" y="72">PlatformIO 编译工具链</text>
+        <text class="node-sub" x="572" y="92">platformio.ini → pio run</text>
+        <text class="node-tag" fill="#f59e0b" x="572" y="108">产物: firmware.bin (829KB)</text>
+      </g>
+
+      <g class="node" data-id="usbpc" data-flows="all,console,hw">
+        <rect x="785" y="46" width="180" height="70" fill="#2c1620" stroke="#fb7185"/>
+        <text class="node-title" x="802" y="72">USB 串口调试端 (可选)</text>
+        <text class="node-sub" x="802" y="92">MobaXterm / pio monitor</text>
+        <text class="node-tag" fill="#fb7185" x="802" y="108">首次烧录与兜底调试</text>
+      </g>
+
+      <!-- LAYER 2 -->
+      <g class="node" data-id="wifi_net" data-flows="all,console,ota,wifi">
+        <rect x="65" y="182" width="275" height="74" fill="#0f291e" stroke="#22c55e"/>
+        <text class="node-title" x="82" y="206">Wi-Fi 双模射频 (WIFI_AP_STA)</text>
+        <text class="node-sub" x="82" y="225">AP: ESP32-S3-Admin (192.168.4.1, Ch6)</text>
+        <text class="node-tag" fill="#22c55e" x="82" y="244">STA: 2.4GHz 路由联网 · 15dBm · 15s 超时</text>
+      </g>
+
+      <g class="node" data-id="webserver" data-flows="all,console,ota,wifi">
+        <rect x="420" y="182" width="160" height="74" fill="#1e1b4b" stroke="#a78bfa"/>
+        <text class="node-title" x="438" y="208">WebServer (:80)</text>
+        <text class="node-sub" x="438" y="227">REST API + Multipart</text>
+        <text class="node-tag" fill="#a78bfa" x="438" y="244">12 个 HTTP 路由端点</text>
+      </g>
+
+      <g class="node" data-id="mdns" data-flows="all,wifi">
+        <rect x="650" y="182" width="175" height="74" fill="#0f291e" stroke="#22c55e"/>
+        <text class="node-title" x="668" y="208">ESPmDNS 服务</text>
+        <text class="node-sub" x="668" y="227">Hostname: esp32</text>
+        <text class="node-tag" fill="#22c55e" x="668" y="244">http://esp32.local</text>
+      </g>
+
+      <!-- LAYER 3 -->
+      <g class="node" data-id="webui" data-flows="all,console,ota,wifi">
+        <rect x="50" y="322" width="210" height="78" fill="#1e1b4b" stroke="#a78bfa"/>
+        <text class="node-title" x="66" y="346">内置离线前端 (web_ui.h)</text>
+        <text class="node-sub" x="66" y="365">PROGMEM HTML / CSS / JS</text>
+        <text class="node-tag" fill="#a78bfa" x="66" y="384">零 CDN 依赖 · 400ms 增量轮询</text>
+      </g>
+
+      <g class="node" data-id="webconsole" data-flows="all,console">
+        <rect x="290" y="322" width="230" height="78" fill="#172554" stroke="#38bdf8"/>
+        <text class="node-title" x="306" y="346">无线串口缓冲 (web_console.h)</text>
+        <text class="node-sub" x="306" y="365">100 行环形队列 + 递增 seq</text>
+        <text class="node-tag" fill="#38bdf8" x="306" y="384">同步镜像到 USB Serial + JSON</text>
+      </g>
+
+      <g class="node" data-id="cmd_engine" data-flows="all,console,hw">
+        <rect x="290" y="432" width="230" height="62" fill="#1e1b4b" stroke="#a78bfa"/>
+        <text class="node-title" x="306" y="456">统一指令引擎 (executeCommand)</text>
+        <text class="node-sub" x="306" y="476">help · info · wifi · rgb · bri · off · reboot</text>
+      </g>
+
+      <g class="node" data-id="ota_mod" data-flows="all,ota">
+        <rect x="550" y="322" width="165" height="78" fill="#27201a" stroke="#f59e0b"/>
+        <text class="node-title" x="566" y="346">Web OTA 升级引擎</text>
+        <text class="node-sub" x="566" y="365">Update.h 流式写入</text>
+        <text class="node-tag" fill="#f59e0b" x="566" y="384">校验成功延迟 1.2s 重启</text>
+      </g>
+
+      <g class="node" data-id="wifi_mgr" data-flows="all,wifi">
+        <rect x="735" y="322" width="225" height="78" fill="#0f291e" stroke="#22c55e"/>
+        <text class="node-title" x="751" y="346">Wi-Fi 事件与配网管理器</text>
+        <text class="node-sub" x="751" y="365">onWifiEvent() 断开原因码诊断</text>
+        <text class="node-tag" fill="#22c55e" x="751" y="384">扫描 · 延迟切换 · 超时护航 AP</text>
+      </g>
+
+      <!-- LAYER 4 -->
+      <g class="node" data-id="rgb_led" data-flows="all,console,hw">
+        <rect x="45" y="566" width="190" height="76" fill="#2c1620" stroke="#fb7185"/>
+        <text class="node-title" x="61" y="590">板载 RGB 彩灯</text>
+        <text class="node-sub" x="61" y="609">GPIO48 · WS2812</text>
+        <text class="node-tag" fill="#fb7185" x="61" y="628">网页取色器 / 串口 / 按键控灯</text>
+      </g>
+
+      <g class="node" data-id="boot_btn" data-flows="all,wifi,hw">
+        <rect x="255" y="566" width="175" height="76" fill="#2c1620" stroke="#fb7185"/>
+        <text class="node-title" x="271" y="590">板载 BOOT 按键</text>
+        <text class="node-sub" x="271" y="609">GPIO0 · 30ms 消抖</text>
+        <text class="node-tag" fill="#fb7185" x="271" y="628">短按控灯 · 长按5s重置Wi-Fi</text>
+      </g>
+
+      <g class="node" data-id="flash_ota" data-flows="all,ota,hw">
+        <rect x="450" y="566" width="180" height="76" fill="#27201a" stroke="#f59e0b"/>
+        <text class="node-title" x="466" y="590">16MB Flash OTA 分区</text>
+        <text class="node-sub" x="466" y="609">app0 (6.5MB) / app1 (6.5MB)</text>
+        <text class="node-tag" fill="#f59e0b" x="466" y="628">default_16MB.csv 双槽热备</text>
+      </g>
+
+      <g class="node" data-id="nvs_psram" data-flows="all,wifi,hw">
+        <rect x="650" y="566" width="145" height="76" fill="#27201a" stroke="#f59e0b"/>
+        <text class="node-title" x="664" y="590">NVS + 8MB PSRAM</text>
+        <text class="node-sub" x="664" y="609">NVS: wifi_cfg 持久化</text>
+        <text class="node-tag" fill="#f59e0b" x="664" y="628">OPI PSRAM 空闲 ~8MB</text>
+      </g>
+
+      <g class="node" data-id="usb_cdc" data-flows="all,console,hw">
+        <rect x="815" y="566" width="150" height="76" fill="#2c1620" stroke="#fb7185"/>
+        <text class="node-title" x="830" y="590">原生 USB-CDC</text>
+        <text class="node-sub" x="830" y="609">GPIO19/20 · COM8</text>
+        <text class="node-tag" fill="#fb7185" x="830" y="628">USB-Serial / JTAG 免驱</text>
+      </g>
+
+      <!-- 底部硬件总览条 -->
+      <rect x="45" y="656" width="920" height="34" rx="8" fill="#0f172a" stroke="#334155"/>
+      <text x="505" y="677" text-anchor="middle" fill="#94a3b8" font-size="11.5" font-weight="600">
+        YD-ESP32-S3 (N16R8) · 双核 Xtensa LX7 @ 240MHz · 320KB SRAM · 8MB Octal PSRAM · 16MB QIO Flash · 内置温度传感器
+      </text>
+    </svg>
+  </div>
+
+  <!-- 右侧详情检视面板 -->
+  <aside class="inspector">
+    <h2>
+      <span id="insTitle">工程架构总览</span>
+      <span class="ins-badge" id="insBadge">总览</span>
+    </h2>
+    <p class="ins-desc" id="insDesc">
+      当前工程运行在 <b>feat/web-admin</b> 分支，采用单机离线 Web SPA + ESP32-S3 双模 Wi-Fi（AP+STA）架构，免去插拔 USB 线即可完成固件 OTA 升级、无线串口调试、网络配置与硬件控制。
+    </p>
+
+    <div class="ins-block">
+      <h4 id="insSecTitle">关键文件与职责</h4>
+      <ul class="ins-list" id="insList">
+        <li><code>src/main.cpp</code><span>核心调度、HTTP 路由、OTA、Wi-Fi 与按键</span></li>
+        <li><code>src/web_ui.h</code><span>PROGMEM 内置暗色单页后台界面</span></li>
+        <li><code>src/web_console.h</code><span>100 行日志环形缓冲与 JSON 序列化</span></li>
+        <li><code>platformio.ini</code><span>16MB Flash + 8MB OPI PSRAM 编译配置</span></li>
+      </ul>
+    </div>
+
+    <div class="ins-block">
+      <h4>当前仓库目录结构</h4>
+      <div class="tree">ESP32/
+├── platformio.ini          # 板卡与分区配置
+├── LEARNING_TASKS.md       # 零基础任务课程表
+├── docs/
+│   ├── architecture.html   # 本架构图
+│   └── test-results/       # 第 4 课测试报告
+├── lessons/                # 第 0~4 课代码归档
+└── src/
+    ├── main.cpp            # 后台管理核心逻辑
+    ├── web_ui.h            # 嵌入式前端 SPA
+    └── web_console.h       # 无线串口环形缓冲</div>
+    </div>
+
+    <div class="hint">提示：点击左侧任意架构节点，可查看其源码位置、接口与数据流细节。</div>
+  </aside>
+</div>
+
+<script>
+const DETAILS = {
+  browser: {
+    title: '手机 / 电脑浏览器 (Admin SPA)',
+    badge: '客户端',
+    desc: '用户通过浏览器访问 ESP32 后台，无需安装任何 App 或依赖公网 CDN。支持直连板载热点或通过家庭局域网访问。',
+    secTitle: '访问入口与功能页',
+    items: [
+      ['AP 入口', 'http://192.168.4.1/admin (热点 ESP32-S3-Admin)'],
+      ['局域网入口', 'http://esp32.local/admin 或路由分配的 STA IP'],
+      ['4 大面板', '系统总览 / 无线串口调试 / OTA 无线升级 / Wi-Fi 配置']
+    ]
+  },
+  pio: {
+    title: 'PlatformIO 编译工具链',
+    badge: '开发端',
+    desc: '本地修改源码后执行 pio run 编译生成 ESP32-S3 固件镜像，直接拖入网页 OTA 页面即可无线刷写，无需 USB 连接。',
+    secTitle: '构建配置 (platformio.ini)',
+    items: [
+      ['框架', 'espressif32 @ ^6.12.0 + Arduino'],
+      ['分区表', 'default_16MB.csv (双 6.5MB OTA 槽位)'],
+      ['产物路径', '.pio/build/esp32-s3-n16r8/firmware.bin']
+    ]
+  },
+  usbpc: {
+    title: 'USB 串口调试端 (可选)',
+    badge: '兜底调试',
+    desc: '首次烧录底座固件或排查底层启动问题时使用；日常开发已完全可由网页「无线串口调试」替代。',
+    secTitle: '连接参数',
+    items: [
+      ['端口', 'COM8 (原生 USB-Serial/JTAG，免驱)'],
+      ['波特率', '115200 · 8N1 · LF 换行'],
+      ['指令同步', 'USB 输入与网页输入共用 executeCommand()']
+    ]
+  },
+  wifi_net: {
+    title: 'Wi-Fi 双模射频 (WIFI_AP_STA)',
+    badge: '网络层',
+    desc: '同时开启 AP 热点与 STA 客户端。联网后可上网与局域网访问；即使路由器失效，AP 热点也始终在线防失联。',
+    secTitle: '核心参数 (src/main.cpp)',
+    items: [
+      ['AP 热点', 'SSID: ESP32-S3-Admin / 密码: 12345678 (Ch6)'],
+      ['STA 联网', '连接 NVS 保存的 2.4GHz 路由，15 秒超时保护'],
+      ['稳定性优化', 'WiFi.setSleep(false) + WIFI_POWER_15dBm']
+    ]
+  },
+  webserver: {
+    title: 'WebServer (:80)',
+    badge: 'HTTP 核心',
+    desc: '基于 ESP32 内置同步 WebServer，稳定处理页面下发、状态查询、日志增量拉取、Wi-Fi 扫描及大文件 OTA 上传。',
+    secTitle: '核心 API 路由',
+    items: [
+      ['GET /admin', '返回 PROGMEM 嵌入式管理界面'],
+      ['GET /api/status', '返回芯片/内存/温度/Wi-Fi/固件 JSON'],
+      ['GET /api/logs', '按 ?since=seq 增量拉取串口日志'],
+      ['POST /api/ota', 'Multipart 流式接收 firmware.bin']
+    ]
+  },
+  mdns: {
+    title: 'ESPmDNS 服务',
+    badge: '局域网发现',
+    desc: '在局域网内广播 esp32.local 域名，连上家里路由器后无需记忆动态变化的 IP 地址即可直达后台。',
+    secTitle: '配置细节',
+    items: [
+      ['主机名', 'MDNS.begin("esp32")'],
+      ['服务广播', 'MDNS.addService("http", "tcp", 80)'],
+      ['访问地址', 'http://esp32.local/admin']
+    ]
+  },
+  webui: {
+    title: '内置离线前端 (src/web_ui.h)',
+    badge: '前端 SPA',
+    desc: '所有 HTML、CSS 与 JS 通过 R"rawliteral(...)rawliteral" 存入 Flash PROGMEM，单文件固件烧录即用，无需额外上传文件系统。',
+    secTitle: '前端交互特性',
+    items: [
+      ['增量串口', '每 400ms 轮询 /api/logs?since=lastSeq，支持历史指令上下键'],
+      ['OTA 体验', '拖拽上传 + XHR 实时进度条 + 升级期间暂停轮询保带宽'],
+      ['自动重连', '设备重启后自动检测恢复并刷新页面']
+    ]
+  },
+  webconsole: {
+    title: '无线串口缓冲 (src/web_console.h)',
+    badge: '日志核心',
+    desc: '封装 WebConsole 类，内部维护 100 行环形数组与单调递增序号 seq，任何日志调用都会同时写往硬件 Serial 与内存缓冲。',
+    secTitle: '关键方法',
+    items: [
+      ['printf / println', '同时输出 USB 串口并压入环形队列'],
+      ['toJsonSince(seq)', '只序列化新日志，自动处理 JSON 字符转义'],
+      ['clear()', '配合网页「清屏」清空缓存']
+    ]
+  },
+  cmd_engine: {
+    title: '统一指令引擎 (executeCommand)',
+    badge: '指令路由',
+    desc: '位于 src/main.cpp，无论指令来自网页「无线串口调试」还是物理 USB 串口，都由同一套逻辑解析执行并双向回显结果。',
+    secTitle: '支持指令集',
+    items: [
+      ['info / wifi', '查询芯片状态、内存余量与当前 AP/STA 地址'],
+      ['rgb / bri / off', '实时控制 GPIO48 板载 WS2812 彩灯'],
+      ['reboot / help', '安全延迟重启与指令帮助']
+    ]
+  },
+  ota_mod: {
+    title: 'Web OTA 升级引擎',
+    badge: '无线刷机',
+    desc: '利用 ESP32 内置 Update.h，在 HTTP Multipart 上传回调中边收边写 Flash 备用 OTA 分区，不占用大量 RAM。',
+    secTitle: '升级生命周期',
+    items: [
+      ['UPLOAD_FILE_START', 'Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)'],
+      ['UPLOAD_FILE_WRITE', '流式分块 Update.write() 写入备用分区'],
+      ['UPLOAD_FILE_END', 'Update.end(true) 校验摘要 → 延迟 1.2s 自动重启']
+    ]
+  },
+  wifi_mgr: {
+    title: 'Wi-Fi 事件与配网管理器',
+    badge: '配网容错',
+    desc: '监听 ARDUINO_EVENT_WIFI_STA_GOT_IP 与 DISCONNECTED 事件，精准翻译错误码（如 15 密码/加密错、201 找不到热点）。',
+    secTitle: '防掉线设计',
+    items: [
+      ['延迟切换', '先返回 HTTP 200 给浏览器，400ms 后再 WiFi.begin()'],
+      ['15s 超时护航', '连不上时停止后台无限扫频，保住 AP 热点稳定'],
+      ['断电记忆', 'SSID 与密码自动存入 NVS (wifi_cfg)']
+    ]
+  },
+  rgb_led: {
+    title: '板载 RGB 彩灯 (GPIO48)',
+    badge: '硬件外设',
+    desc: 'YD-ESP32-S3 板载单颗 WS2812 彩灯，通过 neopixelWrite() 驱动，可直观验证无线指令和网页取色器响应。',
+    secTitle: '控制路径',
+    items: [
+      ['网页控制', 'POST /api/led (取色器 + 亮度滑块 + 关灯)'],
+      ['串口指令', 'rgb <r> <g> <b> / bri <0-255> / off'],
+      ['物理按键', '短按 BOOT 键直接开关灯']
+    ]
+  },
+  boot_btn: {
+    title: '板载 BOOT 按键 (GPIO0)',
+    badge: '硬件交互',
+    desc: '复用启动键作为物理交互按键（30ms 软件消抖），提供免电脑的快捷灯光控制与配网紧急恢复能力。',
+    secTitle: '手势定义',
+    items: [
+      ['短按', '切换 RGB 开关，并在日志输出当前 AP 访问地址'],
+      ['长按 5 秒', '清空 NVS 中保存的路由 Wi-Fi 配置（防配错锁死）']
+    ]
+  },
+  flash_ota: {
+    title: '16MB Flash OTA 双槽分区',
+    badge: '存储层',
+    desc: '依据 platformio.ini 中 default_16MB.csv 划分，app0 与 app1 交替承担运行槽与升级槽，确保升级失败可安全回退。',
+    secTitle: '分区概况',
+    items: [
+      ['app0 / app1', '各约 6.5MB，当前固件仅占用 ~12.7% (829KB)'],
+      ['otadata', '记录下次启动应引导的活跃 OTA 分区'],
+      ['spiffs', '约 3.4MB，可供后续 LittleFS 文件存储使用']
+    ]
+  },
+  nvs_psram: {
+    title: 'NVS 非易失存储 + 8MB PSRAM',
+    badge: '存储与内存',
+    desc: 'NVS 负责持久化保存路由 Wi-Fi 凭证；8MB Octal PSRAM 通过 qio_opi 配置开启，空闲约 8MB 可供未来音视频/AI 缓冲。',
+    secTitle: '资源状态',
+    items: [
+      ['NVS 命名空间', 'wifi_cfg (保存 ssid / pass)'],
+      ['内部 SRAM', '320KB，当前静态占用 21.4% (~70KB)'],
+      ['外部 PSRAM', '8MB OPI，运行期可用 ~8.37MB']
+    ]
+  },
+  usb_cdc: {
+    title: '原生 USB-CDC 接口 (GPIO19/20)',
+    badge: '物理通道',
+    desc: 'ESP32-S3 片内原生 USB-Serial/JTAG，Windows 免驱识别为 COM8，用于首次底座烧录与物理串口镜像输出。',
+    secTitle: '编译标志',
+    items: [
+      ['USB 模式', '-DARDUINO_USB_MODE=1'],
+      ['启动启用 CDC', '-DARDUINO_USB_CDC_ON_BOOT=1']
+    ]
+  }
+};
+
+const nodes = document.querySelectorAll('.node');
+const edges = document.querySelectorAll('.edge, .edge-label');
+const filterBtns = document.querySelectorAll('.filter-btn');
+
+function renderInspector(id) {
+  const d = DETAILS[id];
+  if (!d) return;
+  document.getElementById('insTitle').textContent = d.title;
+  document.getElementById('insBadge').textContent = d.badge;
+  document.getElementById('insDesc').textContent = d.desc;
+  document.getElementById('insSecTitle').textContent = d.secTitle;
+  const ul = document.getElementById('insList');
+  ul.innerHTML = '';
+  d.items.forEach(([k, v]) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<code>${k}</code><span>${v}</span>`;
+    ul.appendChild(li);
+  });
+}
+
+nodes.forEach(n => {
+  n.addEventListener('click', () => {
+    nodes.forEach(x => x.classList.remove('selected'));
+    n.classList.add('selected');
+    renderInspector(n.dataset.id);
+  });
+});
+
+filterBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    filterBtns.forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    const flow = btn.dataset.flow;
+    nodes.forEach(n => {
+      const list = (n.dataset.flows || '').split(',');
+      n.classList.toggle('dimmed', flow !== 'all' && !list.includes(flow));
+    });
+    edges.forEach(e => {
+      const list = (e.dataset.flows || '').split(',');
+      e.classList.toggle('dimmed', flow !== 'all' && !list.includes(flow));
+    });
+  });
+});
+</script>
+</body>
+</html>
