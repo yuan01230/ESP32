@@ -16,7 +16,23 @@ public:
     void println(const char *msg) {
         if (!msg) return;
         Serial.println(msg);
-        pushLine(msg);
+        // 支持多行字符串自动按 '\n' 拆行入队，避免单行超过 MAX_LINE_LEN 被截断
+        const char *lineStart = msg;
+        while (*lineStart) {
+            const char *nl = strchr(lineStart, '\n');
+            if (!nl) {
+                pushLine(lineStart);
+                break;
+            }
+            char tmp[MAX_LINE_LEN];
+            size_t len = static_cast<size_t>(nl - lineStart);
+            if (len > 0 && lineStart[len - 1] == '\r') --len;
+            if (len >= MAX_LINE_LEN) len = MAX_LINE_LEN - 1;
+            memcpy(tmp, lineStart, len);
+            tmp[len] = '\0';
+            pushLine(tmp);
+            lineStart = nl + 1;
+        }
     }
 
     void println(const String &msg) {

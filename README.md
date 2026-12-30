@@ -6,9 +6,8 @@
 
 | 分支名称 | 用途说明 |
 | :--- | :--- |
-| **`feat/web-admin`**（当前分支） | **ESP32-S3 无线后台管理系统**：支持 Wi-Fi AP+STA 双模联网、网页无线串口调试、Web OTA 无线固件升级与板载 RGB 控制 |
-| `main` | 零基础任务制学习主分支（已合并第 0 ~ 4 课成果与实机测试报告） |
-| `lesson-05` | 第 5 课（双核 FreeRTOS 与 8MB PSRAM 实战）暂存开发分支 |
+| **`main`**（主分支） | **学习主线 + 无线后台底座**：已合并第 0 ~ 5 课成果，并内置模块化无线后台（Wi-Fi AP+STA、Web OTA、无线串口）供后续所有课程复用 |
+| `feat/web-admin` | 独立无线后台管理系统原型存档分支 |
 
 ## 核心文档与入口
 
@@ -16,7 +15,8 @@
 - [`docs/architecture.html`](docs/architecture.html)：**离线交互式 HTML 工程架构图**（浏览器双击直接打开）
 - [`LEARNING_TASKS.md`](LEARNING_TASKS.md)：**ESP32-S3-N16R8 零基础任务制学习课程与进度表**
 - [`platformio.ini`](platformio.ini)：工程配置（板型、16MB Flash 双 OTA 分区、8MB OPI PSRAM、串口参数）
-- [`src/main.cpp`](src/main.cpp) / [`src/web_ui.h`](src/web_ui.h) / [`src/web_console.h`](src/web_console.h)：无线后台核心源码
+- [`src/web_admin.h`](src/web_admin.h) / [`src/web_admin.cpp`](src/web_admin.cpp) / [`src/web_ui.h`](src/web_ui.h) / [`src/web_console.h`](src/web_console.h)：可复用无线后台底座源码
+- [`src/main.cpp`](src/main.cpp)：当前课程业务源码（第 5 课：双核 FreeRTOS + 8MB PSRAM）
 
 ## 无线后台快速使用
 
